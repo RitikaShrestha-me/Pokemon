@@ -149,7 +149,7 @@ Raw and log versions of the same quantity share their importance, so each looks 
 
 ```
 .
-├── clean.ipynb            # Full pipeline, run top to bottom
+├── code_pokemon.ipynb            # Full pipeline, run top to bottom
 ├── pokemon.csv            # Dataset
 ├── final_rf_model.pkl     # Saved final model (created by the notebook)
 └── README.md
@@ -159,7 +159,7 @@ Raw and log versions of the same quantity share their importance, so each looks 
 
 ```bash
 pip install pandas numpy matplotlib seaborn scikit-learn xgboost mord joblib
-jupyter notebook clean.ipynb
+jupyter notebook code_pokemon.ipynb
 ```
 
 Run the notebook from top to bottom. All random seeds are fixed at 42.
