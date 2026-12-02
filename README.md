@@ -1,212 +1,174 @@
-# Poqemon-QoE-Dataset
+# Predicting Video Streaming Quality of Experience (MOS)
 
-This work is proposed to describe a new dataset that contains many QoE Influence Factors (QoE IFs) and subjective Mean Opinion Scores(MOS).
-This dataset is collected during the PoQeMoN project (www.ip-label.fr/performance-wire/ projet-collaboratif-platform-quality-evaluation-mobile-networks) 
-where a crowd measurement platform is implemented to assess YouTube end user’s QoE in mobile environments (UMTS, HSPA, LTE, etc.). This dataset concerns
-collecting a lot of QoE  IFs using  a  VLC  media  player.  The  used  platform  consists  on  an  Android-based  applica-
-tion  developed  and  installed  on  the  end  user  device  (phones and  tablets).  The  testbed  experiment  mainly  consists  of  the
-following elements:
+Machine learning pipeline that predicts the **Mean Opinion Score (MOS, 1–5)** of video streaming sessions from technical, network, device and user features. The project compares four models against a Logistic Regression baseline, tunes the best one with user-grouped cross-validation, and explains it with an ablation study and permutation importance.
 
-• A dedicated mobile application has been developed for experimentation.
+---
 
-• The  evaluation  was  performed  at  different  locations  (train  station, walking, etc.).
+## Project Flow
 
-• Users were trained to perform the video session tests.
+```
+Load data → EDA → Preprocessing & grouped split → Baseline → Feature engineering
+        → Model comparison → Hyperparameter tuning → Ablation study
+        → Model interpretation → Final model
+```
 
-• Nine  devices  are  used  by  participants  to  achieve  tests.  The devices  have  different  characteristics  like  screen  size,  android
-version and Cpu.
+| # | Stage | What is done |
+|---|---|---|
+| 1 | **Data loading and checks** | Shape, missing values, data types, duplicate rows, duplicate IDs, unique users and sessions. |
+| 2 | **Exploratory Data Analysis** | MOS class distribution, numerical and categorical feature distributions, feature vs MOS plots, Pearson correlation matrix, Spearman correlation of subjective feedback, IQR outlier investigation. |
+| 3 | **Preprocessing** | Target and feature definition, then a **user-grouped 80/20 train/test split**. |
+| 4 | **Baseline model** | Standard Logistic Regression (no resampling, no class weights) on the raw features. |
+| 5 | **Feature engineering** | Ratio, interaction and log features. Logistic Regression is re-run to confirm the features help. |
+| 6 | **Model comparison** | Four models compared against the baseline using the same pipeline and metrics. |
+| 7 | **Hyperparameter tuning** | `GridSearchCV` with `StratifiedGroupKFold` on the best model, scored by Macro F1. |
+| 8 | **Ablation study** | Removes one design choice or feature group at a time and measures the change in CV Macro F1. |
+| 9 | **Model interpretation** | Permutation importance on the test set. |
+| 10 | **Final model** | Test-set evaluation, confusion matrix, and the model saved with `joblib`. |
 
-• Several  types  of  videos  were  used  (e.g.  sport,  movie  trailer, documentary, news, music,... etc.).
+---
 
-• Four   several   mobile   networks   were   tested   (Orange,   SFR, Bouyegues and Free)
+## Dataset
 
+- File: `pokemon.csv` (video streaming sessions with a MOS rating; the file name is as used in the notebook).
+- Target: `MOS` (integer 1–5, imbalanced: class 4 is the majority).
+- Feature groups:
+  - **QoA** (application): VLC bitrate, framerate, dropped frames, audio rate, audio loss, buffering count and time, resolution
+  - **QoS** (service): network type, operator
+  - **QoD** (device): model, OS version, API level
+  - **QoU** (user): age, sex, usage frequency
+  - **QoF** (user feedback): `QoF_begin`, `QoF_shift`, `QoF_audio`, `QoF_video`
+- Dropped before modelling: `id`, `user_id` (identifiers) and all `QoF_*` columns. They are subjective feedback given after the session, so they would not be available at prediction time and would leak the target.
 
+---
 
-1- Source:
+## Key Design Decisions
 
-Creators: 
-- Lamine Amour (lamine.amour@u-pec.fr) 
-- Sami Souihi (sami.souihi@u-pec.fr) 
-- Abdelhamid Mellouk (mellouk@u-pec.fr)
+**Grouped split.** The same user can have several sessions, so a random split would put one user in both train and test. The data is split with `GroupShuffleSplit` on `user_id` (seed 42), and all cross-validation uses `StratifiedGroupKFold`.
 
-2- Data Set Information:
+| | Train | Test |
+|---|---|---|
+| Sessions | 1185 | 358 |
+| Users | 144 | 37 |
+| Overlapping users | 0 | 0 |
 
-The dataset was built from a crowdsourcing campagn test where 1560 samples covering 29 Quality of Experience Impact Factors (QoE IFs). 
-The used videos are of different types/complexities.
+**Preprocessing.** Median imputation and standard scaling for numerical features. Most-frequent imputation and one-hot encoding (`handle_unknown='ignore'`) for categorical features. Fitted on the training set only.
 
-The geographical location of the testbed was the LiSSi laboratory (http://lab.lissi.fr/) around Paris city in France. 181 testers 
-prticipated in the test campaign. All of them were researchers (their family) and students  from different disciplines aged 19 to 38 years with
-few or no experience with video assessment experimentation.
+**Engineered features.**
+- Average buffering duration per event
+- Bitrate per frame
+- Audio-to-video rate ratio
+- Bitrate × framerate interaction
+- `log1p` of bitrate, dropped frames, audio rate, audio loss, buffering count and buffering time
 
-3- Attribute Information:
+**Metrics.** Accuracy alone is misleading here, because always predicting the majority class gives a high score. Results are reported with Accuracy, Balanced Accuracy, Macro F1, Weighted F1, MAE and Quadratic Weighted Kappa (QWK). Macro F1 and Balanced Accuracy measure fairness across classes. MAE and QWK measure how far predictions are from the true rating, since MOS is ordered.
 
--> The content of the dataset can be uploaded with different formats. These formats are:
+---
 
-    name.csv : Microsoft Excel 2013 file.
+## Models
 
-    name.arff : Weka files (https://en.wikipedia.org/wiki/Weka_(machine_learning).
+| Model | Role |
+|---|---|
+| Logistic Regression | Baseline |
+| Random Forest Classifier (class weights) | Bagging, handles imbalance without synthetic data |
+| XGBoost (class weights) | Boosting |
+| Ordinal Logistic Regression (`mord.LogisticAT`) | Respects the ordering of MOS |
+| Random Forest Regressor (rounded to 1–5) | Treats MOS as a continuous target |
 
-    name.data : Open Document format (https://en.wikipedia.org/wiki/OpenDocument.
+---
 
+## Results (test set, 358 sessions from 37 users)
 
--> Both files contain 22 QoE IFs and the Mean Opinion Scors (MOS)given by userss.
+| Model | Accuracy | Balanced Acc. | Macro F1 | Weighted F1 | MAE | QWK |
+|---|---|---|---|---|---|---|
+| Logistic Regression (baseline) | 0.6117 | 0.3965 | 0.3815 | 0.5273 | 0.4665 | 0.5663 |
+| Logistic Regression + feature engineering | 0.6257 | 0.4203 | 0.4224 | 0.5474 | 0.4385 | 0.6049 |
+| XGBoost (class weights) | 0.4972 | 0.4953 | 0.4741 | 0.5201 | 0.6089 | 0.5787 |
+| Ordinal Logistic Regression | 0.6313 | 0.4536 | 0.4699 | 0.5681 | 0.4274 | 0.6247 |
+| Random Forest Regressor (rounded) | 0.6285 | 0.4368 | 0.4377 | 0.5523 | 0.4078 | 0.6606 |
+| Random Forest (class weights) | 0.5475 | 0.5344 | 0.5036 | 0.5646 | 0.5391 | 0.6388 |
+| **Random Forest (class weights, tuned)** | 0.5419 | **0.5389** | **0.5043** | 0.5598 | 0.5447 | 0.6345 |
 
-  1)  id
-	
-  2)  user_id
- 	
-  3)  QoA_VLCresolution
- 	
-  4)  QoA_VLCbitrate
-	
-  5)  QoA_VLCframerate  
- 	
-  6)  QoA_VLCdropped
-	
-  7)  QoA_VLCaudiorate
- 	
-  8)  QoA_VLCaudioloss
- 	
-  9)  QoA_BUFFERINGcount
- 	
-  10) QoA_BUFFERINGtime
-	
-  11) QoS_type
- 	
-  12) QoS_operator
-	
-  13) QoD_model
- 	
-  14) QoD_os-version
-  
-  15) QoD_api-level
- 	
-  16) QoU_sex
-	
-  17) QoU_age
-  
-  18) QoU_study
- 	
-  19) QoF_begin_time
- 	
-  20) QoF_shift
-  
-  21) QoF_audio
-  
-  22) QoF_video
-  
-  23) MOS
-	
---> Each variable belongs to a category of QoE Influence Factors (QoE IFs) that consists:
-  - Video parameters from VLC video player (QoA) (3 to 10)
-  
-- Network information (QoS) (11 to 12)
+**Final model: Random Forest with class weights, tuned.**
+- Best parameters: `max_depth=20`, `min_samples_leaf=1`, `min_samples_split=5`, `n_estimators=200`
+- Grouped CV Macro F1: 0.467
+- It has the best Macro F1 and Balanced Accuracy, so it performs most evenly across the five MOS classes.
+- The Random Forest Regressor and Ordinal Logistic Regression have lower MAE and higher accuracy, but they almost never predict MOS 5 (class 5 F1 of 0.03 and 0.12). Their accuracy comes mostly from predicting the majority class.
+- Tuning gave no meaningful gain over the default Random Forest.
 
- - Device characteristics  (QoD)(13 to 15)
- 
- - User's profil (QoU) (16 to 18)	
- 
-- User feedback (QoF)(19 to 22)		  
-             
---> Number of Instances : 
+---
 
--class 1 (MOS = 1): 92  
+## Ablation Study
 
--class 2 (MOS = 2): 119
+Each variant removes one component from the final model. Scores are grouped-CV Macro F1; differences under about 0.01 should be treated as noise.
 
--class 3 (MOS = 3): 244
+| Variant | CV Macro F1 | Δ vs full model |
+|---|---|---|
+| Without Video quality | 0.4742 | +0.0072 |
+| **Full model** | 0.4670 | 0.0000 |
+| Without Audio | 0.4641 | −0.0029 |
+| No feature engineering | 0.4587 | −0.0083 |
+| No class weights | 0.4498 | −0.0173 |
+| Without User (QoU) | 0.4433 | −0.0238 |
+| Without Network (QoS) | 0.4408 | −0.0262 |
+| Without Device (QoD) | 0.4315 | −0.0355 |
+| Without Buffering | 0.3897 | −0.0773 |
 
--class 4 (MOS = 4): 787
+Findings:
+- **Buffering features are the dominant driver of MOS.**
+- Device, network and user features each add a small but real contribution.
+- Class weights are needed for balanced performance across classes.
+- Audio and video groups are redundant with other features, because removing either group does not reduce the score.
+- Feature engineering helps the Logistic Regression clearly but is a marginal contributor for the Random Forest.
 
--class 5 (MOS = 5): 300
+---
 
---> Number of Attributes 	
-   23
+## Model Interpretation
 
-  
- 
---> NOTES: 
-    - 2st (Vresolution) attribute is class identifier for the video resolution (240p, 360p)
-      
-    - 10st (Ntype) attribute is class identifier for the used network type in the assessment:
-    
-• 1 : EDGE
+Permutation importance (drop in Macro F1 when a feature is shuffled, 20 repeats, test set). The strongest and most reliable features are:
 
-• 2 : UMTS 
+1. `QoA_VLCframerate`
+2. `QoA_BUFFERINGtime` and `QoA_BUFFERINGtime_log`
+3. `QoA_VLCaudiorate` and `QoA_VLCaudiorate_log`
+4. `QoS_operator`
+5. `Video_bitrate_framerate_interaction`
 
-• 3 : HSPA
+Raw and log versions of the same quantity share their importance, so each looks smaller than the underlying quantity actually is. Several engineered ratios and device features have importance within their own standard deviation and cannot be told apart from zero individually.
 
-• 4 : HSPAP
+---
 
-• 5 : LTE
-      
-     
-   - 11st (Noperator) attribute is class identifier for the network operator in France:
-   
-• 1 : SFR 
+## Limitations
 
-• 2 : BOUYEGUES 
+- The test set is small (358 sessions, 37 users), so differences of a few hundredths between models are not reliable.
+- The tuned model's CV Macro F1 (0.467) is lower than its test Macro F1 (0.504). The CV folds train on only about 790 sessions each, so use the CV figure as the more conservative estimate.
+- All models struggle with the rare classes (MOS 2, 3 and 5).
+- Ablation variants reuse the hyperparameters tuned for the full model, which slightly favours the full model.
 
-• 3 : ORANGE 
+---
 
-• 4 : FREE
-      
-   - 14st (QoU_sex) User's gender.
-   
-• 0 -> Woman
+## Repository Structure
 
-• 1 -> man
-  
-		   
-- 15st (QoU_study) High user's level study
+```
+.
+├── clean.ipynb            # Full pipeline, run top to bottom
+├── pokemon.csv            # Dataset
+├── final_rf_model.pkl     # Saved final model (created by the notebook)
+└── README.md
+```
 
-• 5 -> University
+## How to Run
 
-• 4 -> Secondary school
+```bash
+pip install pandas numpy matplotlib seaborn scikit-learn xgboost mord joblib
+jupyter notebook clean.ipynb
+```
 
-• 3 -> College
+Run the notebook from top to bottom. All random seeds are fixed at 42.
 
-• 2 -> Premary school
+To load the saved model:
 
-• 1 -> Other
-	  
-- 19st (MOS) Mean Opinion Scroe that a tester will give at the end of each video view.
-
-• 5 -> Excellent
-
-• 4 -> Good
-
-• 3 -> Fair
-
-• 2 -> Poor
-
-• 1 -> Bad
-
-
-
-4- Related publications
-
-  1) Stéphanie Moteau, Fabrice Guillemin and Thierry Houdoin:
-    Correlation between QoS and QoE for HTTP YouTube content in Orange cellular networks
-    Conference 2017.
-
-   -> The data was used by Orange to identify the Quality of Service (QoS) 
-   indicators in order to predict the Quality of Experience (QoE) for HTTP YouTube content 
-    on mobile networks. A part of the results are based on experiments on the Orange network. 
-	
-
-   (2) 
-    Lamine Amour, Sami Souihi, Said Hoceini, Abdelhamid Mellouk:
-		"Building a Large Dataset for Model-based QoE Prediction in the Mobile Environment". 
-		The 18th ACM International Conference on Modeling, Analysis and Simulation 
-		of Wireless and Mobile Systems, pages 313-317. November 2015.
-
-   --> Here, the data set built methodlogy is explained, where the ACR method were used to
-   evaluate subjectevly the user's QoE using Mean Opinion Score (MOS). Furthermore, this 
-   data was used to illustrate the QoE IFs interaction problem in the QoE assessment.
-   
-
-5- ACKNOWLEDGMENTS
-
-This work has been funded by Orange in the framework of the French cooperative project “Platform for Quality Evaluation
-of Mobile Networks”, Pˆole de Comp´etitivit´e Systematic (FUI 16).
+```python
+import joblib
+model = joblib.load('final_rf_model.pkl')
+# X must contain the same columns as the training features after engineer_qoe_features()
+predictions = model.predict(X)
+```
